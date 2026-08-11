@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline preview</title>
+<script type="module" src="model-viewer.min.js"></script>
+<style>
+  :root {
+    --bg: #14161a;  --panel: #1b1e24;  --line: #2a2f38;
+    --ink: #e6e9ef;  --dim: #8b93a1;   --accent: #6aa9ff;
+    --ok: #57c98a;   --warn: #e0b341;  --bad: #e0674f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: grid;
+    grid-template-columns: 260px 1fr 300px; grid-template-rows: 44px 1fr;
+    font: 13px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--ink); overflow: hidden;
+  }
+  header {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: 12px;
+    padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: .02em; }
+  header .path { color: var(--dim); font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  button {
+    background: #252a33; color: var(--ink); border: 1px solid var(--line);
+    border-radius: 5px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px;
+  }
+  button:hover { background: #2f353f; }
+  button.on { background: var(--accent); border-color: var(--accent); color: #0d1117; font-weight: 600; }
+
+  aside, .info { background: var(--panel); overflow-y: auto; }
+  aside { border-right: 1px solid var(--line); }
+  .info { border-left: 1px solid var(--line); padding: 12px; }
+
+  .group { padding: 10px 12px 4px; color: var(--dim); font-size: 10px;
+           text-transform: uppercase; letter-spacing: .08em; }
+  .item { padding: 6px 12px; cursor: pointer; border-left: 2px solid transparent; }
+  .item:hover { background: #21252d; }
+  .item.sel { background: #232a36; border-left-color: var(--accent); }
+  .item .n { display: block; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .item .m { color: var(--dim); font-size: 11px; }
+
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .stage { flex: 1; position: relative; min-height: 0;
+           background: #0f1114 radial-gradient(ellipse at 50% 0%, #1c212b 0%, #0f1114 70%); }
+  model-viewer { width: 100%; height: 100%; --poster-color: transparent; }
+  .stage img { width: 100%; height: 100%; object-fit: contain; }
+  .stage pre { margin: 0; height: 100%; overflow: auto; padding: 14px;
+               font: 12px/1.6 ui-monospace, Consolas, monospace; color: #c9d1d9; white-space: pre; }
+  /* pointer-events:none matters: this sits over the canvas, and swallowing drags would
+     take the camera controls with it. */
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim);
+           pointer-events: none; }
+
+  .transport { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 12px; }
+  .clips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .scrub { display: flex; align-items: center; gap: 10px; }
+  .scrub input[type=range] { flex: 1; accent-color: var(--accent); }
+  .readout { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--dim);
+             min-width: 148px; text-align: right; }
+  .readout b { color: var(--ink); font-weight: 600; }
+  select { background: #252a33; color: var(--ink); border: 1px solid var(--line);
+           border-radius: 5px; padding: 3px 6px; font: inherit; font-size: 12px; }
+
+  .info h2 { font-size: 10px; text-transform: uppercase; letter-spacing: .08em;
+             color: var(--dim); margin: 16px 0 6px; font-weight: 600; }
+  .info h2:first-child { margin-top: 0; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
+  .kv dt { color: var(--dim); }
+  .kv dd { margin: 0; font-family: ui-monospace, Consolas, monospace; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { font-size: 11px; padding: 2px 7px; border-radius: 10px; border: 1px solid; }
+  .chip.ok   { color: var(--ok);   border-color: #2c5a41; background: #16281f; }
+  .chip.bad  { color: var(--bad);  border-color: #6b3226; background: #2a1815; }
+  .chip.note { color: var(--dim);  border-color: var(--line); background: #1f232b; }
+  .tex { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tex img { width: 68px; height: 68px; object-fit: cover; border: 1px solid var(--line);
+             border-radius: 4px; background: #000; }
+  .bones { max-height: 190px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace;
+           font-size: 11px; color: var(--dim); line-height: 1.5; }
+  .warn { color: var(--warn); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Pipeline preview</h1>
+  <span class="path" id="workdir"></span>
+  <label style="color:var(--dim);font-size:12px">fps
+    <input id="fps" type="number" value="30" min="1" max="120"
+           style="width:52px;background:#252a33;color:var(--ink);border:1px solid var(--line);
+                  border-radius:4px;padding:2px 4px;font:inherit">
+  </label>
+  <button id="refresh">Refresh</button>
+</header>
+
+<aside id="list"></aside>
+
+<main>
+  <div class="stage" id="stage">
+    <div class="empty" id="empty">Select an asset</div>
+  </div>
+  <div class="transport" id="transport" hidden>
+    <div class="clips" id="clips"></div>
+    <div class="scrub">
+      <button id="playpause">Pause</button>
+      <input id="slider" type="range" min="0" max="100" value="0" step="1">
+      <select id="speed">
+        <option value="1">1x</option>
+        <option value="0.5">0.5x</option>
+        <option value="0.25">0.25x</option>
+        <option value="0.1">0.1x</option>
+      </select>
+      <span class="readout" id="readout">-</span>
+    </div>
+  </div>
+</main>
+
+<div class="info" id="info"></div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const stage = $('stage'), info = $('info'), transport = $('transport');
+let assets = [], current = null, mv = null, raf = 0;
+
+const fps = () => Math.max(1, +$('fps').value || 30);
+const kb = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+
+// ---------- asset list ----------
+
+async function load() {
+  const data = await (await fetch('/api/assets')).json();
+  $('workdir').textContent = data.work_dir;
+  assets = data.assets;
+  draw();
+  if (current) {
+    const again = assets.find(a => a.name === current.name);
+    // Only rebuild when the file on disk actually moved. Reloading on every window focus
+    // would throw away the camera you just framed, every time you alt-tab back from Blender.
+    if (again && again.mtime !== current.mtime) select(again, true);
+    else if (again) { current = again; draw(); }
+  } else if (assets.length) {
+    select(assets.find(a => a.kind === 'model') || assets[0]);
+  }
+}
+
+function draw() {
+  const byChar = new Map();
+  for (const a of assets) {
+    if (!byChar.has(a.character)) byChar.set(a.character, []);
+    byChar.get(a.character).push(a);
+  }
+  const list = $('list');
+  list.innerHTML = '';
+  for (const [name, group] of byChar) {
+    group.sort((x, y) => x.stage_rank - y.stage_rank || y.mtime - x.mtime);
+    const h = document.createElement('div');
+    h.className = 'group';
+    h.textContent = name;
+    list.append(h);
+    for (const a of group) {
+      const el = document.createElement('div');
+      el.className = 'item' + (current && current.name === a.name ? ' sel' : '');
+      const clips = a.model ? a.model.animations.length : 0;
+      el.innerHTML = `<span class="n"></span><span class="m"></span>`;
+      el.querySelector('.n').textContent = a.name;
+      el.querySelector('.m').textContent =
+        a.kind === 'model' ? `${kb(a.size)}  ${clips} clip${clips === 1 ? '' : 's'}`
+                           : `${a.kind}  ${kb(a.size)}`;
+      el.onclick = () => select(a);
+      list.append(el);
+    }
+  }
+}
+
+// ---------- selection ----------
+
+function select(asset, keepTime = false) {
+  const time = keepTime && mv ? mv.currentTime : 0;
+  const clip = keepTime && mv ? mv.animationName : null;
+  current = asset;
+  cancelAnimationFrame(raf);
+  mv = null;
+  stage.innerHTML = '';
+  transport.hidden = true;
+  draw();
+
+  if (asset.kind === 'model') showModel(asset, clip, time);
+  else if (asset.kind === 'image') showImage(asset);
+  else showReport(asset);
+
+  showInfo(asset);
+}
+
+function showImage(asset) {
+  const img = document.createElement('img');
+  img.src = asset.url;
+  stage.append(img);
+}
+
+async function showReport(asset) {
+  const pre = document.createElement('pre');
+  pre.textContent = await (await fetch(asset.url)).text();
+  stage.append(pre);
+}
+
+function showModel(asset, wantClip, wantTime) {
+  if (asset.error) {
+    stage.innerHTML = `<div class="empty">could not read this file<br>${asset.error}</div>`;
+    return;
+  }
+  mv = document.createElement('model-viewer');
+  mv.src = asset.url;
+  mv.setAttribute('camera-controls', '');
+  mv.setAttribute('touch-action', 'pan-y');
+  mv.setAttribute('autoplay', '');
+  mv.setAttribute('shadow-intensity', '0.7');
+  mv.setAttribute('tone-mapping', 'neutral');
+  mv.setAttribute('interaction-prompt', 'none');
+  // Blend-free switching: a crossfade means the first frames of a clip are not that clip.
+  mv.setAttribute('animation-crossfade-duration', '0');
+  mv.addEventListener('load', () => {
+    const clips = mv.availableAnimations;
+    buildClips(clips);
+    if (clips.length) {
+      const pick = clips.includes(wantClip) ? wantClip : clips[0];
+      setClip(pick);
+      if (wantTime) mv.currentTime = Math.min(wantTime, mv.duration);
+    }
+    tick();
+  });
+  stage.append(mv);
+}
+
+// ---------- transport ----------
+
+function buildClips(clips) {
+  const bar = $('clips');
+  bar.innerHTML = '';
+  if (!clips.length) {
+    transport.hidden = true;
+    const note = document.createElement('div');
+    note.className = 'empty';
+    note.style.alignItems = 'flex-end';
+    note.style.paddingBottom = '18px';
+    note.textContent = 'no animations in this file - static pose';
+    stage.append(note);
+    return;
+  }
+  transport.hidden = false;
+  for (const name of clips) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.dataset.clip = name;
+    b.onclick = () => setClip(name);
+    bar.append(b);
+  }
+}
+
+function setClip(name) {
+  mv.animationName = name;
+  mv.play();
+  mv.currentTime = 0;
+  $('playpause').textContent = 'Pause';
+  for (const b of $('clips').children) b.classList.toggle('on', b.dataset.clip === name);
+  $('slider').max = Math.max(1, Math.round(mv.duration * fps()));
+}
+
+$('playpause').onclick = () => {
+  if (!mv) return;
+  if (mv.paused) { mv.play(); $('playpause').textContent = 'Pause'; }
+  else { mv.pause(); $('playpause').textContent = 'Play'; }
+};
+
+$('slider').oninput = () => {
+  if (!mv) return;
+  mv.pause();
+  $('playpause').textContent = 'Play';
+  mv.currentTime = +$('slider').value / fps();
+  readout();
+};
+
+$('speed').onchange = () => { if (mv) mv.timeScale = +$('speed').value; };
+$('fps').onchange = () => { if (mv) { $('slider').max = Math.max(1, Math.round(mv.duration * fps())); readout(); } };
+
+function readout() {
+  if (!mv || !mv.duration) return;
+  const f = Math.round(mv.currentTime * fps());
+  const total = Math.round(mv.duration * fps());
+  $('readout').innerHTML =
+    `f<b>${f}</b>/${total}  <b>${mv.currentTime.toFixed(2)}</b>/${mv.duration.toFixed(2)}s`;
+}
+
+function tick() {
+  if (!mv) return;
+  if (!mv.paused) {
+    $('slider').value = Math.round(mv.currentTime * fps());
+    readout();
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+// ---------- info panel ----------
+
+function chip(label, state) { return `<span class="chip ${state}">${label}</span>`; }
+
+function showInfo(asset) {
+  if (asset.kind !== 'model' || !asset.model) {
+    info.innerHTML = `<h2>File</h2><dl class="kv">
+      <dt>name</dt><dd>${asset.name}</dd>
+      <dt>kind</dt><dd>${asset.kind}</dd>
+      <dt>size</dt><dd>${kb(asset.size)}</dd></dl>`;
+    return;
+  }
+  const m = asset.model, f = m.flags;
+  const flags = [
+    chip('skin', f.skin ? 'ok' : 'bad'),
+    chip('COLOR_0', f.color ? 'ok' : 'bad'),
+    chip('joints+weights', f.joints ? 'ok' : 'bad'),
+    chip(f.anim ? `${m.animations.length} clips` : 'no clips', 'note'),
+    chip(f.uv ? 'has UVs' : 'no UVs (expected)', 'note'),
+  ].join('');
+
+  const clips = m.animations.map(a =>
+    `<dt>${a.name}</dt><dd>${a.duration.toFixed(2)}s / ${Math.round(a.duration * fps())}f`
+    + ` <span style="color:var(--dim)">${a.channels}ch</span></dd>`).join('');
+
+  const tex = m.textures.length
+    ? `<h2>Textures (${m.textures.length})</h2><div class="tex">` +
+      m.textures.map(t => `<img src="${t.url}" title="${t.name} - ${t.mime}" loading="lazy">`).join('') +
+      `</div>`
+    : `<h2>Textures</h2><div style="color:var(--dim);font-size:12px">none embedded - albedo is in
+       vertex colours${f.color ? '' : ', <span class="warn">and COLOR_0 is missing</span>'}</div>`;
+
+  info.innerHTML = `
+    <h2>Checks</h2><div class="chips">${flags}</div>
+    <h2>Mesh</h2><dl class="kv">
+      <dt>triangles</dt><dd>${m.triangles.toLocaleString()}</dd>
+      <dt>materials</dt><dd>${m.materials}</dd>
+      <dt>nodes</dt><dd>${m.nodes}</dd>
+      <dt>size</dt><dd>${kb(asset.size)}</dd>
+    </dl>
+    ${clips ? `<h2>Clips</h2><dl class="kv">${clips}</dl>` : ''}
+    ${tex}
+    <h2>Rig (${m.joints} joints)</h2>
+    ${m.extra_nodes.length ? `<div style="font-size:12px;margin-bottom:6px">extra nodes:
+        <span style="font-family:ui-monospace,Consolas,monospace">${m.extra_nodes.join(', ')}</span></div>` : ''}
+    <div class="bones">${m.bones.join('\n')}</div>
+    <h2>Attributes</h2><div class="bones">${m.attributes.join('\n')}</div>`;
+}
+
+$('refresh').onclick = load;
+window.addEventListener('focus', load);   // a re-export shows up when you come back
+load();
+</script>
+</body>
+</html>

@@ -1,8 +1,9 @@
 # 3d-asset-preparation-ai-pipeline
 
 A **fully local** pipeline that turns a reference image into a rigged, animated GLB you can
-drop into a game engine — no cloud service, no Adobe account, no browser step, every stage
-drivable headlessly from a script.
+drop into a game engine — no cloud service, no Adobe account, no browser upload, every stage
+drivable headlessly from a script. There is a browser *preview* of the output, but it runs off
+a local server and nothing in the chain depends on it.
 
 ```
   reference image                                                    animated GLB
@@ -34,7 +35,8 @@ scene wiring. That boundary is deliberate and is documented in `CLAUDE.md`.
 | **Blender** | 5.x, headless (`-b`). Stages 3 and 4, and the contact sheet. |
 | **[Hunyuan3D-2](https://github.com/Tencent/Hunyuan3D-2)** | Stage 1, image → mesh. Its own venv; needs a CUDA GPU. |
 | **[SkinTokens](https://github.com/VAST-AI-Research)** | Stage 2, mesh → rig. Its own venv; 7–11 GB VRAM. |
-| **Python 3** | The GLB tools. **Standard library only — nothing to `pip install`.** |
+| **Python 3** | The GLB tools and the preview server. **Standard library only — nothing to `pip install`.** |
+| **A browser** | Optional, for `viewer/`. No build step, no `npm`; the one JS dependency is vendored. |
 
 The scripts in `pipeline/` take every path as an argument and read tool locations from
 environment variables, so the repo itself is machine-agnostic. Point `BLENDER_BIN`,
@@ -66,6 +68,25 @@ blender -b -P pipeline/bl_anim_contact_sheet.py -- work/<name>_animated.glb work
 Every gate exits non-zero on failure. That is the design: a pose report will happily describe a
 swing that reads as floaty, so `blade_speed.py` runs forward kinematics over the *exported*
 file and asserts that impact lands on the blade's speed peak.
+
+## Previewing the result
+
+```powershell
+python viewer/serve.py     # http://127.0.0.1:8765
+```
+
+A local web preview of everything in `work/` — models render with their clips as buttons, PNG
+contact sheets and `.txt` reports open alongside them. Scrub a clip frame by frame at the same
+frame numbers `blade_speed.py` reports, so you can park on the frame a gate is talking about
+and look at it.
+
+Because it lists the whole directory rather than one file, it previews **every stage**, not
+just the last one — which is the payoff for keeping the intermediates around. The sidebar
+orders them along the chain, so a rig that broke somewhere can be walked forward until it does.
+
+Read-only: nothing in `viewer/` writes a file. `serve.py` is standard library and reuses
+`glb_inspect` from `pipeline/`, so the panel and the gates report the same numbers. See
+`viewer/README.md`.
 
 ## Authoring a new character
 

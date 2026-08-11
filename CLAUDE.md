@@ -26,6 +26,7 @@ produced them. So the line is drawn at the export:
 | Mesh generation, rigging, rig normalization | Importing the GLB, its import settings and UID |
 | Clip authoring, retiming, pose specs | The animation graph, its state names and transitions |
 | Gates that read a **GLB** (`glb_inspect`, `blade_speed`) | Gates that read a **scene** |
+| Previewing the GLB (`viewer/`) | Previewing it in the engine |
 | "Is the motion right" | "Does the motion drive the game" |
 
 No `res://` paths, no `.tscn`/`.import`/`.gd`, no engine-side assumptions. If a script here
@@ -39,6 +40,7 @@ knight recurs in the docs as the worked example. Its *engine* side lives over th
 ```
 pipeline/     the scripts — flat on purpose: bl_author_anims.py puts its own directory on
               sys.path and imports its siblings by name, clip specs included
+viewer/       a local web preview of work/ — read-only, stdlib server, vendored JS
 .claude/      the skill that orchestrates a run, and the two subagents it delegates to
 work/         gitignored — every stage's intermediate GLB and report
 local/        gitignored — machine-local notes that name absolute paths
@@ -54,6 +56,7 @@ local/        gitignored — machine-local notes that name absolute paths
 | `glb_inspect.py` | gate | did the file survive the last step — skin, colour, joints, tree |
 | `blade_speed.py` | gate | a swing's *spacing*: is impact on the speed peak |
 | `bl_anim_contact_sheet.py` | gate | the one picture, for what numbers cannot answer |
+| `viewer/serve.py` | preview | serves `work/` + a parsed manifest; the page plays the clips |
 
 Stages 1 and 2 have no script here — they are thin wrappers over the two external tools, and
 their operating detail lives in the user-level `hunyuan3d` and `skintokens` skills.
@@ -84,7 +87,14 @@ a shell you opened by hand.
 python pipeline/glb_inspect.py work/<name>_animated.glb --require skin,color,joints --tree
 python pipeline/blade_speed.py work/<name>_animated.glb --clip attack --impact <frame> --gates
 & $env:BLENDER_BIN -b -P pipeline/bl_anim_contact_sheet.py -- work/<name>_animated.glb work/sheet.png 5 150 190
+
+# Preview everything in work/ in a browser (read-only; stdlib, nothing to install)
+python viewer/serve.py
 ```
+
+The contact sheet is still the right tool *inside a session* — it answers "do these poses read"
+in one image, where driving the viewer costs a screenshot per look. `viewer/` is for the human
+at the keyboard, not for the agent.
 
 Blender and the GPU stages are slow. Run them with a generous timeout rather than letting a
 call time out and re-running — a re-run costs the whole stage again.

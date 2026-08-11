@@ -14,3 +14,6 @@
 *.jpg  binary
 *.jpeg binary
 *.webp binary
+
+# Vendored minified bundle — one line, ~1 MB. Never worth a diff.
+viewer/model-viewer.min.js -diff linguist-vendored
