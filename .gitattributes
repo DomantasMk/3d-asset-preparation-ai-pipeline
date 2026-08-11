@@ -1,0 +1,16 @@
+# Normalize EOL for all files that Git considers text files.
+* text=auto eol=lf
+
+*.py  text eol=lf
+*.md  text eol=lf
+*.json text eol=lf
+
+# Binary assets — no diff, no merge, no EOL conversion
+*.glb  binary
+*.gltf binary
+*.blend binary
+*.fbx  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.webp binary

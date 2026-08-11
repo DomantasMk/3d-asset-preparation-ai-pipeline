@@ -1,0 +1,23 @@
+# Stage intermediates. Every stage writes a new GLB rather than editing in place, so this
+# directory is how the chain gets re-entered without redoing what came before. Keep it on
+# disk; just don't commit hundreds of megabytes of it.
+work/
+
+# Machine-local notes. Anything here may name absolute paths and personal setup detail,
+# which is exactly why it stays out of the repo.
+local/
+
+# Byte-cache from the headless Blender / Python scripts in pipeline/.
+__pycache__/
+*.pyc
+
+# Claude Code: settings.json is shared, settings.local.json holds this machine's tool paths
+# (BLENDER_BIN, HUNYUAN3D_PY, ...) and stays out of the repo for the same reason.
+.claude/settings.local.json
+
+# IDE and OS files
+.vs/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
