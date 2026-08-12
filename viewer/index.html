@@ -14,7 +14,7 @@
   * { box-sizing: border-box; }
   body {
     margin: 0; height: 100vh; display: grid;
-    grid-template-columns: 260px 1fr 300px; grid-template-rows: 44px 1fr;
+    grid-template-columns: 292px 1fr 300px; grid-template-rows: 44px 1fr;
     font: 13px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
     background: var(--bg); color: var(--ink); overflow: hidden;
   }
@@ -83,6 +83,41 @@
   .bones { max-height: 190px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace;
            font-size: 11px; color: var(--dim); line-height: 1.5; }
   .warn { color: var(--warn); font-size: 12px; }
+
+  /* ---- run panel (only rendered when the server was started --allow-run) ---- */
+  #runner { border-bottom: 1px solid var(--line); padding: 10px 12px 12px; }
+  #runner .group { padding: 0 0 8px; }
+  #runner input[type=text], #runner input[type=number] {
+    background: #252a33; color: var(--ink); border: 1px solid var(--line);
+    border-radius: 4px; padding: 3px 6px; font: inherit; font-size: 12px; min-width: 0;
+  }
+  .runline { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .runline > input[type=text] { flex: 1; }
+  .runline > label { color: var(--dim); font-size: 11px; width: 58px; flex: none; }
+  .runrow { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+  .runrow .lbl { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+                 white-space: nowrap; }
+  .runrow .lbl small { color: var(--dim); font-size: 10px; }
+  .runrow button { padding: 2px 8px; font-size: 11px; }
+  .runrow button[disabled] { opacity: .35; cursor: default; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line); }
+  .dot.ready { background: var(--accent); }
+  .dot.done  { background: var(--ok); }
+  .dot.run   { background: var(--warn); animation: pulse 1s infinite alternate; }
+  .dot.fail  { background: var(--bad); }
+  @keyframes pulse { from { opacity: .25 } to { opacity: 1 } }
+  .runparams { display: flex; gap: 4px; padding: 0 0 4px 13px; }
+  .runparams label { color: var(--dim); font-size: 10px; display: flex; align-items: center;
+                     gap: 3px; }
+  .runparams input { width: 58px; }   /* 7000 and 1234 have to fit, spinner included */
+  #runstatus { font-size: 11px; color: var(--dim); margin-top: 8px; }
+  #rungate { font-size: 11px; color: var(--warn); margin-top: 6px; line-height: 1.45;
+             border-left: 2px solid var(--warn); padding-left: 7px; }
+  #runlog { margin-top: 6px; max-height: 130px; overflow: auto; background: #0f1114;
+            border: 1px solid var(--line); border-radius: 4px; padding: 6px 7px;
+            font: 10px/1.45 ui-monospace, Consolas, monospace; color: #9aa4b2;
+            white-space: pre-wrap; word-break: break-all; }
+  #runerr { color: var(--bad); font-size: 11px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -98,7 +133,10 @@
   <button id="refresh">Refresh</button>
 </header>
 
-<aside id="list"></aside>
+<aside>
+  <section id="runner" hidden></section>
+  <div id="list"></div>
+</aside>
 
 <main>
   <div class="stage" id="stage">
@@ -146,6 +184,7 @@ async function load() {
   } else if (assets.length) {
     select(assets.find(a => a.kind === 'model') || assets[0]);
   }
+  drawRunner(data.runner);   // after the selection, so it can pre-fill the character name
 }
 
 function draw() {
@@ -353,8 +392,192 @@ function showInfo(asset) {
     <h2>Attributes</h2><div class="bones">${m.attributes.join('\n')}</div>`;
 }
 
+// ---------- run panel ----------
+//
+// Only drawn when serve.py was started --allow-run. It runs Stages 1-3, one at a time, and
+// stops there: Stage 4 is pose maths in a clip spec, not a command with arguments.
+//
+// The gate text under each finished job is the point of doing this in a browser at all.
+// Stage 1 fails in two ways nothing downstream can measure - a badly framed reference, and
+// arms welded to the torso by the voxel remesh - so after every run the page selects the
+// file that was just written and says what to look for in it.
+
+const PARAMS = {
+  generate: [['seed', 'seed', 1234, 1]],
+  decimate: [['tris', 'tris', 7000, 1], ['height', 'm', 1.8, 0.1],
+             ['voxel_divisor', 'voxel', 190, 1]],
+};
+let stages = [], poll = 0, activeJob = null;
+
+const character = () => ($('charname') ? $('charname').value.trim() : '');
+
+// The stage table calls its input either an exact file ("_prepped.png") or a stem whose
+// extension the upload decided ("_source").
+function hasFile(suffix) {
+  const c = character();
+  if (!c) return false;
+  return suffix.includes('.')
+    ? assets.some(a => a.name === c + suffix)
+    : assets.some(a => a.name.startsWith(c + suffix + '.'));
+}
+
+function drawRunner(manifest) {
+  const box = $('runner');
+  if (!manifest || !manifest.enabled) {
+    box.hidden = !manifest || manifest.stages === undefined;
+    if (!box.hidden && !box.dataset.drawn) {
+      box.dataset.drawn = '1';
+      box.innerHTML = `<div class="group">Run</div>
+        <div style="font-size:11px;color:var(--dim);line-height:1.5">Read-only. Restart with
+        <span style="font-family:ui-monospace,Consolas,monospace">--allow-run</span>
+        to drive Stages 1-3 from here.</div>`;
+    }
+    return;
+  }
+  stages = manifest.stages;
+  box.hidden = false;
+  if (!box.dataset.built) buildRunner();
+  paintRunner(manifest.busy);
+}
+
+function buildRunner() {
+  const box = $('runner');
+  box.dataset.built = '1';
+  box.innerHTML = `
+    <div class="group">Run &mdash; stages 1-3</div>
+    <div class="runline"><label>character</label><input id="charname" type="text"
+         placeholder="knight" autocomplete="off" spellcheck="false"></div>
+    <div class="runline"><label>reference</label>
+      <input id="srcfile" type="file" accept="image/png,image/jpeg,image/webp"
+             style="flex:1;font-size:11px;color:var(--dim);min-width:0">
+      <button id="upload">Upload</button></div>
+    <div id="runrows"></div>
+    <div id="runerr" hidden></div>
+    <div id="runstatus"></div>
+    <div id="rungate" hidden></div>
+    <div id="runlog" hidden></div>`;
+
+  const rows = $('runrows');
+  for (const s of stages) {
+    const row = document.createElement('div');
+    row.className = 'runrow';
+    row.innerHTML = `<span class="dot"></span>
+      <span class="lbl">${s.label} <small>${s.output}</small></span>
+      <button>Run</button>`;
+    row.querySelector('button').onclick = () => start(s.key);
+    row.dataset.stage = s.key;
+    rows.append(row);
+
+    for (const [key, label, value, step] of (PARAMS[s.key] || [])) {
+      const p = document.createElement('div');
+      p.className = 'runparams';
+      p.innerHTML = `<label>${label} <input type="number" step="${step}"
+                     value="${value}" data-stage="${s.key}" data-key="${key}"></label>`;
+      rows.append(p);
+    }
+  }
+
+  $('charname').oninput = () => paintRunner(false);
+  $('upload').onclick = doUpload;
+  // Pre-fill with whatever character is already on screen, so the common case - iterating
+  // one character - needs no typing.
+  if (current && current.character) $('charname').value = current.character;
+}
+
+function paramsFor(key) {
+  const out = {};
+  for (const el of document.querySelectorAll(`#runrows input[data-stage="${key}"]`)) {
+    out[el.dataset.key] = +el.value;
+  }
+  return out;
+}
+
+function paintRunner(busy) {
+  const named = !!character();
+  for (const s of stages) {
+    const row = document.querySelector(`.runrow[data-stage="${s.key}"]`);
+    if (!row) continue;
+    const dot = row.querySelector('.dot'), btn = row.querySelector('button');
+    const ready = named && hasFile(s.input) && !s.missing_env.length;
+    const done = named && hasFile(s.output);
+    const running = activeJob && activeJob.stage === s.key &&
+                    ['queued', 'running'].includes(activeJob.state);
+
+    dot.className = 'dot' + (running ? ' run' : done ? ' done' : ready ? ' ready' : '');
+    btn.disabled = !ready || busy || !!poll;
+    row.title = s.missing_env.length
+      ? 'needs ' + s.missing_env.join(', ') + ' - see CLAUDE.md'
+      : s.gate;
+  }
+}
+
+async function doUpload() {
+  const file = $('srcfile').files[0];
+  if (!file) return fail('pick an image first');
+  if (!character()) return fail('name the character first');
+  fail(null);
+  const res = await fetch('/api/upload?character=' + encodeURIComponent(character()),
+                          { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+  const data = await res.json();
+  if (data.error) return fail(data.error);
+  await load();
+  const up = assets.find(a => a.name === data.name);
+  if (up) select(up);
+}
+
+async function start(key) {
+  fail(null);
+  const res = await fetch('/api/run', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stage: key, character: character(), params: paramsFor(key) }),
+  });
+  const job = await res.json();
+  if (job.error) return fail(job.error);
+  activeJob = job;
+  $('runlog').hidden = false;
+  $('rungate').hidden = true;
+  poll = setInterval(() => track(job.id), 1000);
+  paintRunner(true);
+  track(job.id);
+}
+
+async function track(id) {
+  const job = await (await fetch('/api/jobs/' + id)).json();
+  activeJob = job;
+  const stage = stages.find(s => s.key === job.stage) || {};
+  $('runstatus').textContent =
+    `${stage.label || job.stage}: ${job.state} ${job.elapsed.toFixed(0)}s`;
+  const log = $('runlog');
+  const stuck = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = job.log.join('\n');
+  if (stuck) log.scrollTop = log.scrollHeight;
+  if (job.state === 'queued' || job.state === 'running') return;
+
+  clearInterval(poll);
+  poll = 0;
+  await load();
+  if (job.state === 'done') {
+    // Land on the file that was just written, with the thing to look for beside it.
+    const out = assets.find(a => a.name === job.output);
+    if (out) select(out);
+    if (stage.gate) { $('rungate').textContent = stage.gate; $('rungate').hidden = false; }
+  } else {
+    fail(`${job.stage} failed (exit ${job.code}) - see the log`);
+  }
+  paintRunner(false);
+}
+
+function fail(message) {
+  const box = $('runerr');
+  if (!box) return;
+  box.hidden = !message;
+  box.textContent = message || '';
+}
+
 $('refresh').onclick = load;
-window.addEventListener('focus', load);   // a re-export shows up when you come back
+// A re-export shows up when you come back - but not mid-run, when it would fight the poll
+// for the selection and throw away the log you are reading.
+window.addEventListener('focus', () => { if (!poll) load(); });
 load();
 </script>
 </body>

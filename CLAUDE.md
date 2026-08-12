@@ -40,7 +40,8 @@ knight recurs in the docs as the worked example. Its *engine* side lives over th
 ```
 pipeline/     the scripts — flat on purpose: bl_author_anims.py puts its own directory on
               sys.path and imports its siblings by name, clip specs included
-viewer/       a local web preview of work/ — read-only, stdlib server, vendored JS
+viewer/       a local web preview of work/ — stdlib server, vendored JS; read-only unless
+              started --allow-run, which lets the page drive stages 1–3
 .claude/      the skill that orchestrates a run, and the two subagents it delegates to
 work/         gitignored — every stage's intermediate GLB and report
 local/        gitignored — machine-local notes that name absolute paths
@@ -48,6 +49,7 @@ local/        gitignored — machine-local notes that name absolute paths
 
 | Script | Stage | What it is |
 |---|---|---|
+| `gen_mesh.py` | 1 | `prep` / `generate` / `decimate` — the external image→mesh tool, with arguments |
 | `bl_normalize_rig.py` | 3 | names bones, turns the character to face +Y, rebuilds rolls, adds the weapon socket |
 | `bl_author_anims.py` | 4 | the driver — pose maths, keyframe writer, report, export |
 | `clips_<name>.py` | 4 | **one character's spec** — stance, poses, easing, clip registry |
@@ -57,9 +59,13 @@ local/        gitignored — machine-local notes that name absolute paths
 | `blade_speed.py` | gate | a swing's *spacing*: is impact on the speed peak |
 | `bl_anim_contact_sheet.py` | gate | the one picture, for what numbers cannot answer |
 | `viewer/serve.py` | preview | serves `work/` + a parsed manifest; the page plays the clips |
+| `viewer/jobs.py` | preview | the `--allow-run` worker: five stages, one at a time, log streamed |
 
-Stages 1 and 2 have no script here — they are thin wrappers over the two external tools, and
-their operating detail lives in the user-level `hunyuan3d` and `skintokens` skills.
+`gen_mesh.py` exists because Hunyuan3D-2's own scripts are single-asset files with their paths
+as module-level constants — running one unedited overwrites somebody else's output, and none
+of them can be driven by a caller. It is a **thin wrapper and nothing more**: the pins, the
+VRAM numbers and the failure modes stay in the user-level `hunyuan3d` skill. Stage 2 still has
+no script here; it is one SkinTokens command, documented in the `skintokens` skill.
 
 ## Commands
 
@@ -77,6 +83,12 @@ a shell you opened by hand.
 **Never move one of these into `.claude/settings.json`** — that file is checked in and shared.
 
 ```powershell
+# Stage 1 — reference image to a low-poly, vertex-coloured mesh (look between each step)
+python pipeline/gen_mesh.py prep     ref.png work/<name>_prepped.png
+python pipeline/gen_mesh.py generate work/<name>_prepped.png work/<name>_textured.glb
+python pipeline/gen_mesh.py decimate work/<name>_textured.glb work/<name>_mesh.glb `
+    --tris 7000 --height 1.8 --voxel-divisor 190
+
 # Stage 3 — normalize a predicted rig
 & $env:BLENDER_BIN -b -P pipeline/bl_normalize_rig.py -- work/<name>_rigged.glb work/<name>_normalized.glb
 
@@ -90,11 +102,21 @@ python pipeline/blade_speed.py work/<name>_animated.glb --clip attack --impact <
 
 # Preview everything in work/ in a browser (read-only; stdlib, nothing to install)
 python viewer/serve.py
+
+# ...and drive stages 1-3 from the page: upload a reference, step it to a normalized rig
+python viewer/serve.py --allow-run
 ```
 
 The contact sheet is still the right tool *inside a session* — it answers "do these poses read"
 in one image, where driving the viewer costs a screenshot per look. `viewer/` is for the human
 at the keyboard, not for the agent.
+
+**`--allow-run` is for the human too, and that is the point of it.** Stages 1–3 are already
+commands; what they need is someone to look at the prepped image and at the decimated mesh,
+because a bad crop and a pair of arms welded to the torso are both invisible to every numeric
+check downstream. Moving those two gates to the browser is cheaper than spending an agent's
+context on them. It does not replace the subagents — a full run still goes through the skill,
+and Stage 4 is authorship that never becomes a button.
 
 Blender and the GPU stages are slow. Run them with a generous timeout rather than letting a
 call time out and re-running — a re-run costs the whole stage again.

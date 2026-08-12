@@ -3,14 +3,16 @@
 ```powershell
 python viewer/serve.py            # http://127.0.0.1:8765, opens a browser
 python viewer/serve.py --work some/other/dir --port 9000 --no-browser
+python viewer/serve.py --allow-run                # ...and drive stages 1-3 from the page
 ```
 
 Everything in `work/` shows up in the sidebar: GLBs render, PNG contact sheets display, `.txt`
 reports open as text. Pick a model and its clips appear as buttons — play, pause, scrub, or
 drop to 0.1x speed.
 
-**Preview only.** Nothing here writes a file. If something looks wrong, the fix belongs in
-`pipeline/`, not in a viewer control.
+**Preview only, unless you ask otherwise.** Without `--allow-run` there is no POST handler at
+all and nothing here writes a file. If something looks wrong, the fix belongs in `pipeline/`,
+not in a viewer control.
 
 ## Why it is built this way
 
@@ -28,6 +30,47 @@ panel is `glb_inspect --tree` with a render attached.
 which is what `bl_author_anims.py` writes), so the readout is in the same frame numbers as
 `blade_speed.py`. When that gate says impact is on frame 10, you can park on frame 10 and see
 what it saw. The scrub is the visual half of a numeric gate — it does not replace it.
+
+## `--allow-run` — the stages that are already just commands
+
+Passed, the sidebar grows a run panel: name a character, upload a reference image, and step
+it through **prep → generate → decimate → rig → normalize**. One button per stage, one job at
+a time, with the log streaming underneath.
+
+| Stage | Writes | Roughly |
+|---|---|---|
+| Prep image | `<name>_prepped.png` | seconds |
+| Generate mesh | `<name>_textured.glb` | ~2 min on the GPU |
+| Decimate | `<name>_mesh.glb` | a Blender pass |
+| Rig | `<name>_rigged.glb` | ~2 min, 7–11 GB VRAM |
+| Normalize rig | `<name>_normalized.glb` | seconds |
+
+**Why here and not in a script.** Stages 2 and 3 are already single commands and Stage 3
+asserts its own correctness. Stage 1 is a command plus two gates that no numeric check can
+stand in for — *is the prepped image a clean, centred T-pose*, and *did the voxel remesh weld
+the arms to the torso* — and both cost a full regeneration to discover late. So after every
+run the page selects the file that was just written and prints, in amber, what to look for in
+it. The person is the gate; this just puts them next to the evidence.
+
+**Nothing chains.** `prep` does not call `generate`. That is the same decision, enforced.
+
+**Stage 4 is not here and is not coming.** Authoring clips means writing pose maths in
+`pipeline/clips_<name>.py`. It is not a command with arguments and does not become one by
+growing a button.
+
+### What it is, plainly
+
+`--allow-run` is local code execution behind a localhost port, on purpose. It is off by
+default. The exposure is deliberately narrow: uploads are capped at 32 MB and accepted only as
+PNG/JPEG/WebP, every filename derives from a character name matched against
+`^[a-z0-9][a-z0-9_-]{0,39}$` rather than from anything the client sends, numeric parameters are
+range-checked before they reach argv, argv is always a list and never a shell string, and the
+server still binds `127.0.0.1` only. A stage whose input file does not exist is rejected at
+submit rather than queued — SkinTokens spends 44 seconds loading its models before noticing a
+missing file, and the queue is single-file.
+
+One job at a time is not a simplification either: Hunyuan3D's paint model wants the full 16 GB
+and SkinTokens wants 7–11, so two at once is an out-of-memory error rather than a slow run.
 
 ## Reading the checks
 

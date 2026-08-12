@@ -1,9 +1,10 @@
 # 3d-asset-preparation-ai-pipeline
 
 A **fully local** pipeline that turns a reference image into a rigged, animated GLB you can
-drop into a game engine — no cloud service, no Adobe account, no browser upload, every stage
-drivable headlessly from a script. There is a browser *preview* of the output, but it runs off
-a local server and nothing in the chain depends on it.
+drop into a game engine — no cloud service, no Adobe account, nothing leaving the machine,
+every stage drivable headlessly from a script. There is a browser UI that previews the output
+and can optionally drive stages 1–3, but it serves from `127.0.0.1`, it is off by default, and
+nothing in the chain depends on it.
 
 ```
   reference image                                                    animated GLB
@@ -46,9 +47,13 @@ environment variables, so the repo itself is machine-agnostic. Point `BLENDER_BI
 ## Running it
 
 ```powershell
-# 1  image -> T-pose mesh          (Hunyuan3D-2, in its own install tree)
-# 2  mesh  -> rig
-#    python demo.py --input <in.glb> --output work/<name>_rigged.glb --use_transfer --use_postprocess
+# 1  image -> T-pose mesh          (wraps Hunyuan3D-2; look at the output of each step)
+python pipeline/gen_mesh.py prep     ref.png work/<name>_prepped.png
+python pipeline/gen_mesh.py generate work/<name>_prepped.png work/<name>_textured.glb
+python pipeline/gen_mesh.py decimate work/<name>_textured.glb work/<name>_mesh.glb --tris 7000 --height 1.8
+
+# 2  mesh  -> rig                  (SkinTokens, from its own install root)
+#    python demo.py --input work/<name>_mesh.glb --output work/<name>_rigged.glb --use_transfer --use_postprocess
 
 # 3  normalize the rig: humanoid bone names, +Y facing, flexion rolls, weapon socket
 blender -b -P pipeline/bl_normalize_rig.py -- work/<name>_rigged.glb work/<name>_normalized.glb
@@ -84,9 +89,32 @@ Because it lists the whole directory rather than one file, it previews **every s
 just the last one — which is the payoff for keeping the intermediates around. The sidebar
 orders them along the chain, so a rig that broke somewhere can be walked forward until it does.
 
-Read-only: nothing in `viewer/` writes a file. `serve.py` is standard library and reuses
-`glb_inspect` from `pipeline/`, so the panel and the gates report the same numbers. See
-`viewer/README.md`.
+Read-only by default: without `--allow-run` there is no POST handler at all and nothing in
+`viewer/` writes a file. `serve.py` is standard library and reuses `glb_inspect` from
+`pipeline/`, so the panel and the gates report the same numbers. See `viewer/README.md`.
+
+## Driving stages 1–3 from the browser
+
+```powershell
+python viewer/serve.py --allow-run
+```
+
+The sidebar grows a run panel: name a character, upload a reference image, and step it through
+**prep → generate → decimate → rig → normalize**, one job at a time with the log streaming
+underneath. Stages 2 and 3 are single commands already; the reason to put them in a page is
+Stage 1, which is a command plus two gates that no numeric check can stand in for — *is the
+prepped image a clean, centred T-pose*, and *did the voxel remesh weld the arms to the torso*.
+Both are someone looking, and both cost a full regeneration to discover late, so nothing chains
+and after every run the page selects the file just written and prints what to look for in it.
+
+Stage 4 is deliberately absent. Authoring clips means writing pose maths in
+`pipeline/clips_<name>.py`; it is not a command with arguments and does not become one by
+growing a button.
+
+`--allow-run` is local code execution behind a localhost port, on purpose. Uploads are capped
+and type-checked, filenames derive from a validated character name rather than from the client,
+numeric parameters are range-checked before reaching argv, and argv is always a list — never a
+shell string.
 
 ## Authoring a new character
 
